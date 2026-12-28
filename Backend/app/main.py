@@ -3,7 +3,7 @@ import threading
 import time
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.requests import Request
@@ -22,6 +22,7 @@ from app.api.endpoints import (
     writing,
 )
 from app.core.config import settings
+from app.core.deps import get_current_admin_profile
 from app.core.exception import AppException
 from app.db.supabase import supabase_admin
 
@@ -142,17 +143,17 @@ app.add_middleware(
 
 
 @app.get("/test-supabase")
-def test_supabase_connection():
+def test_supabase_connection(_: dict = Depends(get_current_admin_profile)):
     try:
         supabase_admin.auth.get_session()
         return {
             "status": "success",
             "message": "Kết nối Supabase thành công!",
-            "supabase_url": settings.SUPABASE_URL,
         }
     except Exception as e:
+        logger.exception("Supabase health check failed: %s", e)
         raise HTTPException(
-            status_code=500, detail=f"Lỗi kết nối Supabase: {str(e)}"
+            status_code=500, detail="Lỗi kết nối Supabase."
         )
 
 

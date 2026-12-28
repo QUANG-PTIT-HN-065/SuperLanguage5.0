@@ -75,6 +75,22 @@ def _mark_embed_key_cooldown(key: str, seconds: float = 30.0) -> None:
         _EMBED_KEY_COOLDOWN[key] = time.monotonic() + seconds
 
 
+_CLIENT_CACHE_LOCK = threading.Lock()
+_EMBED_CLIENTS: dict[str, genai.Client] = {}
+
+
+def _get_embed_client(key: str) -> genai.Client:
+    with _CLIENT_CACHE_LOCK:
+        client = _EMBED_CLIENTS.get(key)
+        if client is None:
+            client = genai.Client(
+                api_key=key,
+                http_options=types.HttpOptions(timeout=15000),
+            )
+            _EMBED_CLIENTS[key] = client
+        return client
+
+
 def _embed_texts(texts: list[str]) -> list[list[float]]:
     if not texts:
         return []
@@ -93,10 +109,7 @@ def _embed_texts(texts: list[str]) -> list[list[float]]:
             if _is_embed_key_cooled_down(key):
                 continue
             try:
-                client = genai.Client(
-                    api_key=key,
-                    http_options=types.HttpOptions(timeout=15000),
-                )
+                client = _get_embed_client(key)
                 response = client.models.embed_content(
                     model=settings.RAG_EMBEDDING_MODEL,
                     contents=batch,

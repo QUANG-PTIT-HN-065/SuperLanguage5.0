@@ -462,10 +462,13 @@ async function showWordDetails(wordId: number): Promise<void> {
       bodyEl.replaceChildren(...rows.map(([label, val]) => {
         const wrap = document.createElement("div");
         wrap.className = "p-3 bg-slate-50 rounded-xl";
-        wrap.innerHTML = `
-          <dt class="text-xs font-bold text-slate-500 uppercase tracking-wider">${label}</dt>
-          <dd class="mt-1 text-sm text-slate-900 font-medium">${val}</dd>
-        `;
+        const dt = document.createElement("dt");
+        dt.className = "text-xs font-bold text-slate-500 uppercase tracking-wider";
+        dt.textContent = label;
+        const dd = document.createElement("dd");
+        dd.className = "mt-1 text-sm text-slate-900 font-medium";
+        dd.textContent = val;
+        wrap.append(dt, dd);
         return wrap;
       }));
     }

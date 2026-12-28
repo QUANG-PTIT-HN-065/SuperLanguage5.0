@@ -5,6 +5,8 @@ from functools import lru_cache
 
 import httpx
 
+from starlette.concurrency import run_in_threadpool
+
 from app.core.config import settings
 
 try:
@@ -15,6 +17,19 @@ except ImportError:  # pragma: no cover - not installed on Render lightweight im
 logger = logging.getLogger(__name__)
 _MODEL_LOCK = threading.Lock()
 _GROQ_TRANSCRIPTION_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+_SPEECH_CLIENT_LOCK = threading.Lock()
+_GEMINI_SPEECH_CLIENTS: dict[str, object] = {}
+
+
+def _get_gemini_speech_client(key: str):
+    from google import genai
+
+    with _SPEECH_CLIENT_LOCK:
+        client = _GEMINI_SPEECH_CLIENTS.get(key)
+        if client is None:
+            client = genai.Client(api_key=key)
+            _GEMINI_SPEECH_CLIENTS[key] = client
+        return client
 
 
 class InvalidAudioError(ValueError):
@@ -167,37 +182,37 @@ async def _transcribe_with_groq(
     if language:
         form_data["language"] = language
 
-    for key_idx, key in enumerate(keys, start=1):
-        try:
-            async with httpx.AsyncClient(trust_env=False, timeout=45.0) as client:
+    async with httpx.AsyncClient(trust_env=False, timeout=45.0) as client:
+        for key_idx, key in enumerate(keys, start=1):
+            try:
                 response = await client.post(
                     _GROQ_TRANSCRIPTION_URL,
                     headers={"Authorization": f"Bearer {key}"},
                     data=form_data,
                     files={"file": (filename, audio_bytes, content_type)},
                 )
-            if response.status_code == 400:
-                logger.warning("Groq Whisper rejected audio (HTTP 400): %s", response.text[:200])
-                raise InvalidAudioError("Uploaded audio could not be decoded by Groq.")
-            if response.status_code in {401, 403, 429}:
-                logger.warning(
-                    "Groq Whisper key %d/%d rejected or rate-limited (HTTP %d).",
-                    key_idx,
-                    len(keys),
-                    response.status_code,
-                )
+                if response.status_code == 400:
+                    logger.warning("Groq Whisper rejected audio (HTTP 400): %s", response.text[:200])
+                    raise InvalidAudioError("Uploaded audio could not be decoded by Groq.")
+                if response.status_code in {401, 403, 429}:
+                    logger.warning(
+                        "Groq Whisper key %d/%d rejected or rate-limited (HTTP %d).",
+                        key_idx,
+                        len(keys),
+                        response.status_code,
+                    )
+                    continue
+                response.raise_for_status()
+                payload = response.json()
+                text = str(payload.get("text") or "").strip()
+                if not text:
+                    raise SpeechNotRecognizedError
+                return text
+            except (InvalidAudioError, SpeechNotRecognizedError):
+                raise
+            except httpx.HTTPError as exc:
+                logger.warning("Groq Whisper request failed (%s).", type(exc).__name__)
                 continue
-            response.raise_for_status()
-            payload = response.json()
-            text = str(payload.get("text") or "").strip()
-            if not text:
-                raise SpeechNotRecognizedError
-            return text
-        except (InvalidAudioError, SpeechNotRecognizedError):
-            raise
-        except httpx.HTTPError as exc:
-            logger.warning("Groq Whisper request failed (%s).", type(exc).__name__)
-            continue
     return None
 
 
@@ -223,8 +238,9 @@ async def _transcribe_with_gemini(
 
     for key_idx, key in enumerate(keys, start=1):
         try:
-            client = genai.Client(api_key=key)
-            response = client.models.generate_content(
+            client = _get_gemini_speech_client(key)
+            response = await run_in_threadpool(
+                client.models.generate_content,
                 model=model,
                 contents=[
                     types.Content(

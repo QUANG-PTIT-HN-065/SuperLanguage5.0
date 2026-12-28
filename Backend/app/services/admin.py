@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import html
 from typing import Any, Dict, List, Optional
 import requests
 
@@ -343,7 +344,7 @@ def _send_inactivity_warning(email: str, display_name: str) -> bool:
                 "to": [email],
                 "subject": "Cảnh báo: tài khoản SuperLanguage sẽ bị xóa",
                 "html": (
-                    f"<p>Xin chào {display_name or email},</p>"
+                    f"<p>Xin chào {html.escape(display_name or email)},</p>"
                     "<p>Tài khoản của bạn đã không hoạt động ít nhất 24 tháng. "
                     "Tài khoản và toàn bộ dữ liệu liên quan sẽ được xóa sau 7 ngày nếu bạn không đăng nhập lại.</p>"
                     "<p>Hãy đăng nhập vào SuperLanguage để giữ tài khoản.</p>"

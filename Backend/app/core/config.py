@@ -37,7 +37,6 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_API_KEYS: str = ""
     GROQ_WHISPER_MODEL: str = "whisper-large-v3-turbo"
-    RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = ""
     WRITING_AI_MODEL: str = "gemini-3.5-flash-lite"
     OPENAI_API_KEYS: str = ""
