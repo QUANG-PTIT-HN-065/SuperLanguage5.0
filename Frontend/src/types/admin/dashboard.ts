@@ -2,6 +2,15 @@ import Chart from "chart.js/auto";
 import { adminApi, ApiError, ForbiddenError, logoutAdmin, requireAdminSession } from "./auth";
 import { clearSkeleton, showSkeleton } from "../shared/skeleton";
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export interface TopicItem {
   id: number;
   language_code: string;
@@ -418,11 +427,11 @@ function renderTopicsTable(): void {
     nameWrap.className = "flex items-center gap-3";
     const iconBox = document.createElement("div");
     iconBox.className = "w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0";
-    iconBox.innerHTML = `<span class="material-symbols-outlined text-lg">${topic.icon_url || "category"}</span>`;
+    iconBox.innerHTML = `<span class="material-symbols-outlined text-lg">${escapeHtml(topic.icon_url || "category")}</span>`;
     const textWrap = document.createElement("div");
     textWrap.innerHTML = `
-      <p class="font-bold text-slate-900">${topic.name}</p>
-      <p class="text-xs text-slate-500 line-clamp-1">${topic.description || "Chưa có mô tả"}</p>
+      <p class="font-bold text-slate-900">${escapeHtml(topic.name)}</p>
+      <p class="text-xs text-slate-500 line-clamp-1">${escapeHtml(topic.description || "Chưa có mô tả")}</p>
     `;
     nameWrap.append(iconBox, textWrap);
     tdName.appendChild(nameWrap);
@@ -431,7 +440,7 @@ function renderTopicsTable(): void {
     const tdLang = document.createElement("td");
     tdLang.className = "py-3.5 px-4 whitespace-nowrap";
     const langName = languagesMap.get(topic.language_code) || String(topic.language_code ?? "").toUpperCase();
-    tdLang.innerHTML = `<span class="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold">${langName}</span>`;
+    tdLang.innerHTML = `<span class="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold">${escapeHtml(langName)}</span>`;
 
     // Word Count
     const tdCount = document.createElement("td");
@@ -899,14 +908,16 @@ function renderUsersTable(): void {
     // User Profile
     const tdUser = document.createElement("td");
     tdUser.className = "py-3 px-4";
+    const displayLabel = user.display_name || user.username || "";
+    const initialChar = (displayLabel || "U").charAt(0).toUpperCase();
     tdUser.innerHTML = `
       <div class="flex items-center gap-2.5">
         <div class="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">
-          ${(user.display_name || user.username || "U").charAt(0).toUpperCase()}
+          ${escapeHtml(initialChar)}
         </div>
         <div>
-          <p class="font-bold text-slate-900">${user.display_name || user.username}</p>
-          <p class="text-xs text-slate-500">${user.email}</p>
+          <p class="font-bold text-slate-900">${escapeHtml(displayLabel)}</p>
+          <p class="text-xs text-slate-500">${escapeHtml(user.email)}</p>
         </div>
       </div>
     `;
@@ -917,7 +928,7 @@ function renderUsersTable(): void {
     const langLabel = languagesMap.get(user.target_language) || user.target_language;
     tdLang.innerHTML = `
       <span class="text-xs font-semibold px-2 py-1 rounded bg-slate-100 border border-slate-200 text-slate-700">
-        ${langLabel} (${user.current_level || "A1"})
+        ${escapeHtml(langLabel)} (${escapeHtml(user.current_level || "A1")})
       </span>
     `;
 

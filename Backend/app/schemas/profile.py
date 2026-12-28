@@ -36,8 +36,8 @@ class ProfileUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: Optional[str] = Field(default=None, pattern=r"^[a-z0-9_]{3,30}$")
-    display_name: Optional[str] = Field(default=None, min_length=1, max_length=50)
-    avatar_url: Optional[str] = Field(default=None, max_length=500, pattern=r"^https://")
+    display_name: Optional[str] = Field(default=None, min_length=1, max_length=50, pattern=r"^[^<>]+$")
+    avatar_url: Optional[str] = Field(default=None, max_length=500, pattern=r"^https://[^\s\"'<>]+$")
     birth_year: Optional[int] = Field(default=None, ge=1900, le=date.today().year)
     country_code: Optional[str] = None
     timezone: Optional[str] = None

@@ -5,6 +5,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from app.core.ai_quota import consume_daily_ai_call
 from app.core.deps import get_current_profile
 from app.db.supabase import supabase_admin
 from app.services.writing_ai_service import (
@@ -49,6 +50,7 @@ def reading_topics(
     profile: Dict[str, Any] = Depends(get_current_profile),
 ):
     """Đề bài viết cho ngôn ngữ đang học của học viên."""
+    consume_daily_ai_call(profile)
     topics = generate_topics(
         language or str(profile.get("target_language") or "en"),
         _resolve_level(profile, level),
@@ -70,6 +72,7 @@ def evaluate(
     profile: Dict[str, Any] = Depends(get_current_profile),
 ):
     """Chấm đoạn văn bằng AI và cộng XP qua RPC có sẵn (không bảng mới)."""
+    consume_daily_ai_call(profile)
     try:
         evaluation = evaluate_writing(
             payload.language,

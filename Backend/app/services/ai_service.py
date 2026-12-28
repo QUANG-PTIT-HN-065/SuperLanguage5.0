@@ -365,16 +365,25 @@ def _fast_plan_greeting(
     user_message: str,
     language: str,
 ) -> tuple[str, str, str] | None:
-    """Fast-path: bỏ qua lượt LLM Planner cho các lời chào / xã giao ngắn."""
+    """Fast-path: bỏ qua lượt LLM Planner cho lời chào ngắn hoặc yêu cầu dịch đơn giản."""
     cleaned = re.sub(r"[!.,~。！？\s]+", " ", user_message).strip()
-    if not cleaned or "?" in user_message or "？" in user_message or len(cleaned) > 40:
+    if not cleaned:
         return None
-    if _GREETING_EN_RE.match(cleaned):
-        return ("conversation", "", "English")
-    if _GREETING_VI_RE.match(cleaned):
-        return ("conversation", "", "Vietnamese")
-    if _GREETING_JA_RE.match(cleaned):
-        return ("conversation", "", "Japanese")
+    if "?" not in user_message and "？" not in user_message and len(cleaned) <= 40:
+        if _GREETING_EN_RE.match(cleaned):
+            return ("conversation", "", "English")
+        if _GREETING_VI_RE.match(cleaned):
+            return ("conversation", "", "Vietnamese")
+        if _GREETING_JA_RE.match(cleaned):
+            return ("conversation", "", "Japanese")
+    # Fast-path cho yêu cầu dịch ngắn không nhắc giáo trình/bài học hoặc tham chiếu lịch sử.
+    if (
+        len(user_message) <= 140
+        and _TRANSLATION_REQUEST_RE.search(user_message)
+        and not _STUDY_TOPIC_RE.search(user_message)
+        and not re.search(r"\b(bài|giáo trình|trước đó|ở trên|that|above)\b", user_message, re.IGNORECASE)
+    ):
+        return ("translation", "", _guess_response_language(user_message, language))
     return None
 
 
@@ -399,6 +408,58 @@ def _planner_models() -> list[str]:
     return list(dict.fromkeys(name for name in ordered if name))
 
 
+_LOCAL_HEALTH_TTL_SECONDS = 30.0
+_LOCAL_HEALTH_LOCK = threading.Lock()
+_LOCAL_HEALTH_CACHE: dict[str, tuple[float, bool]] = {}
+
+_CLIENT_CACHE_LOCK = threading.Lock()
+_GEMINI_CLIENTS: dict[str, genai.Client] = {}
+_OPENAI_CLIENTS: dict[tuple[str, str], OpenAI] = {}
+
+
+def _get_gemini_client(key: str) -> genai.Client:
+    with _CLIENT_CACHE_LOCK:
+        client = _GEMINI_CLIENTS.get(key)
+        if client is None:
+            client = genai.Client(
+                api_key=key,
+                http_options=types.HttpOptions(timeout=_LLM_TIMEOUT_MS),
+            )
+            _GEMINI_CLIENTS[key] = client
+        return client
+
+
+def _get_openai_client(provider_label: str, key: str, base_url: str = "") -> OpenAI:
+    cache_key = (provider_label, key)
+    with _CLIENT_CACHE_LOCK:
+        client = _OPENAI_CLIENTS.get(cache_key)
+        if client is None:
+            kwargs: dict[str, Any] = {"api_key": key}
+            if base_url:
+                kwargs["base_url"] = base_url
+            client = OpenAI(**kwargs)
+            _OPENAI_CLIENTS[cache_key] = client
+        return client
+
+
+def _is_local_llm_reachable(worker_url: str) -> bool:
+    """Ping /health tối đa 1.5s và cache 30s để không chờ timeout 75s khi máy local tắt."""
+    now = time.monotonic()
+    with _LOCAL_HEALTH_LOCK:
+        cached = _LOCAL_HEALTH_CACHE.get(worker_url)
+        if cached and now < cached[0]:
+            return cached[1]
+    reachable = False
+    try:
+        resp = httpx.get(f"{worker_url}/health", timeout=1.5, trust_env=False)
+        reachable = resp.status_code == 200
+    except Exception:
+        reachable = False
+    with _LOCAL_HEALTH_LOCK:
+        _LOCAL_HEALTH_CACHE[worker_url] = (time.monotonic() + _LOCAL_HEALTH_TTL_SECONDS, reachable)
+    return reachable
+
+
 def _local_llm_settings() -> tuple[str, str, str, float] | None:
     worker_url = getattr(settings, "LOCAL_LLM_WORKER_URL", "")
     secret = getattr(settings, "LOCAL_WORKER_SECRET", "")
@@ -411,7 +472,10 @@ def _local_llm_settings() -> tuple[str, str, str, float] | None:
         return None
     if not isinstance(timeout, (int, float)) or timeout <= 0:
         return None
-    return worker_url.rstrip("/"), secret, model, float(timeout)
+    normalized_url = worker_url.rstrip("/")
+    if not _is_local_llm_reachable(normalized_url):
+        return None
+    return normalized_url, secret, model, float(timeout)
 
 
 def _local_openai_client(secret: str, worker_url: str, timeout: float) -> OpenAI:
@@ -884,10 +948,7 @@ def _try_gemini_call(
 ) -> tuple[str | None, bool]:
     """Thực hiện một cuộc gọi Gemini cho một (model, key) không block sleep; lỗi -> cooldown + đổi ngay."""
     try:
-        client = genai.Client(
-            api_key=key,
-            http_options=types.HttpOptions(timeout=_LLM_TIMEOUT_MS),
-        )
+        client = _get_gemini_client(key)
         response = client.models.generate_content(
             model=model,
             contents=_build_gemini_contents(user_message, history_messages),
@@ -1038,7 +1099,7 @@ def _complete_with_providers(
             if _is_key_cooled_down("OpenAI", settings.OPENAI_CHAT_MODEL, key):
                 continue
             text, fatal = _try_openai_compatible_call(
-                OpenAI,
+                lambda api_key: _get_openai_client("OpenAI", api_key),
                 settings.OPENAI_CHAT_MODEL,
                 key_index,
                 key,
@@ -1065,7 +1126,7 @@ def _complete_with_providers(
             if _is_key_cooled_down("DeepSeek", "deepseek-chat", key):
                 continue
             text, fatal = _try_openai_compatible_call(
-                lambda api_key: OpenAI(api_key=api_key, base_url="https://api.deepseek.com"),
+                lambda api_key: _get_openai_client("DeepSeek", api_key, "https://api.deepseek.com"),
                 "deepseek-chat",
                 key_index,
                 key,
@@ -1169,10 +1230,7 @@ def _stream_with_providers(
                 continue
             emitted_any = False
             try:
-                client = genai.Client(
-                    api_key=key,
-                    http_options=types.HttpOptions(timeout=_LLM_TIMEOUT_MS),
-                )
+                client = _get_gemini_client(key)
                 stream = client.models.generate_content_stream(
                     model=model,
                     contents=_build_gemini_contents(user_message, history_messages),
@@ -1204,11 +1262,11 @@ def _stream_with_providers(
 
     # --- OpenAI / DeepSeek Streaming ---
     compatible_providers = [
-        ("OpenAI", openai_keys, OpenAI, settings.OPENAI_CHAT_MODEL),
+        ("OpenAI", openai_keys, lambda api_key: _get_openai_client("OpenAI", api_key), settings.OPENAI_CHAT_MODEL),
         (
             "DeepSeek",
             deepseek_keys,
-            lambda api_key: OpenAI(api_key=api_key, base_url="https://api.deepseek.com"),
+            lambda api_key: _get_openai_client("DeepSeek", api_key, "https://api.deepseek.com"),
             "deepseek-chat",
         ),
     ]
@@ -1377,11 +1435,6 @@ def _normalize_boss_quiz(full_text: str, count: int) -> list[dict[str, Any]]:
     return questions
 
 
-def _sleep_with_backoff(attempt: int) -> None:
-    """Chờ ngắn trước khi thử lại cùng một key (tối đa 2 giây)."""
-    time.sleep(min(0.5 * (2**attempt), 2.0))
-
-
 def _complete_with_audio(
     system_instruction: str,
     prompt: str,
@@ -1389,8 +1442,7 @@ def _complete_with_audio(
     label: str,
     mime_type: str = "audio/wav",
 ) -> str:
-    """Cho Gemini nghe trực tiếp file ghi âm; thử model thực sự, retry khi 429/503,
-    bỏ sớm khi một model liên tục trả 503 trên nhiều key."""
+    """Cho Gemini nghe trực tiếp file ghi âm; dùng cooldown non-blocking và đổi key/model ngay khi lỗi."""
     gemini_keys = [
         key.strip()
         for key in (settings.GEMINI_API_KEYS or "").split(",")
@@ -1405,55 +1457,52 @@ def _complete_with_audio(
     failures: Counter[str] = Counter()
     audio_mime = (mime_type or "audio/wav").split(";", maxsplit=1)[0].strip().lower()
     for model in _chat_models():
-        server_error_key_count = 0
-        for key_index, key in enumerate(gemini_keys, start=1):
-            last_exc: Exception | None = None
-            for attempt in range(_MAX_CHAT_RETRIES + 1): # type: ignore
-                try:
-                    client = genai.Client(
-                        api_key=key,
-                        http_options=types.HttpOptions(timeout=_LLM_TIMEOUT_MS),
-                    )
-                    response = client.models.generate_content(
-                        model=model,
-                        contents=[
-                            types.Content(
-                                role="user",
-                                parts=[
-                                    types.Part.from_text(text=prompt),
-                                    types.Part.from_bytes(
-                                        data=audio_bytes,
-                                        mime_type=audio_mime,
-                                    ),
-                                ],
-                            ),
-                        ],
-                        config=types.GenerateContentConfig(
-                            system_instruction=system_instruction,
-                            response_mime_type="application/json",
+        if _is_model_cooled_down("GeminiAudio", model):
+            continue
+        model_error_count = 0
+        for key_index, key in _ordered_keys_for_attempt("GeminiAudio", gemini_keys):
+            if _is_key_cooled_down("GeminiAudio", model, key):
+                continue
+            try:
+                client = _get_gemini_client(key)
+                response = client.models.generate_content(
+                    model=model,
+                    contents=[
+                        types.Content(
+                            role="user",
+                            parts=[
+                                types.Part.from_text(text=prompt),
+                                types.Part.from_bytes(
+                                    data=audio_bytes,
+                                    mime_type=audio_mime,
+                                ),
+                            ],
                         ),
-                    )
-                    if response and response.text:
-                        return response.text.strip()
-                    _log_empty_provider_response(f"{label}[{model}]", key_index, failures)
-                    break
-                except Exception as exc:
-                    category, _ = _failure_category(exc)
-                    if category in ("rate_limit_or_quota", "provider_server_error") and attempt < _MAX_CHAT_RETRIES: # type: ignore
-                        _sleep_with_backoff(attempt) # type: ignore
-                        continue
-                    _log_provider_failure(f"{label}[{model}]", key_index, exc, failures)
-                    if category == "provider_server_error":
-                        server_error_key_count += 1
-                    break
-            if server_error_key_count >= _MAX_SERVER_ERROR_KEYS_PER_MODEL: # type: ignore
-                logger.warning(
-                    "%s[%s] bị 503 trên %d key, bỏ sớm sang model khác.",
-                    label,
-                    model,
-                    server_error_key_count,
+                    ],
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        response_mime_type="application/json",
+                    ),
                 )
-                break
+                if response and response.text:
+                    return response.text.strip()
+                _mark_key_cooldown("GeminiAudio", model, key, "empty_response")
+                _log_empty_provider_response(f"{label}[{model}]", key_index, failures)
+            except Exception as exc:
+                category, _ = _failure_category(exc)
+                _mark_key_cooldown("GeminiAudio", model, key, category)
+                _log_provider_failure(f"{label}[{model}]", key_index, exc, failures)
+                if category in ("provider_server_error", "connection_or_provider_error", "timeout"):
+                    model_error_count += 1
+                    if model_error_count >= _MAX_ERRORS_PER_MODEL:
+                        _mark_model_cooldown("GeminiAudio", model, 20.0)
+                        logger.warning(
+                            "%s[%s] lỗi liên tiếp trên %d key, cooldown và chuyển model khác.",
+                            label,
+                            model,
+                            model_error_count,
+                        )
+                        break
 
     logger.error(
         "All %s requests failed. attempts=%d failures=%s",

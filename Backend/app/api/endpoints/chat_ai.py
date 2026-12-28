@@ -1090,34 +1090,6 @@ async def transcribe_chat_audio(
 
 
 @router.post(
-    "/transcribe-voice",
-    response_model=BaseResponse[AudioTranscriptionResponse],
-)
-async def transcribe_voice_message(
-    conversation_id: UUID = Form(...),
-    audio: UploadFile = File(...),
-    profile: Dict[str, Any] = Depends(get_current_profile),
-) -> BaseResponse[AudioTranscriptionResponse]:
-    """Chép nguyên văn điều học viên vừa nói trong chế độ Đàm thoại.
-
-    Không khoá ngôn ngữ theo phòng học: Whisper tự nhận diện, nói tiếng nào ra chữ tiếng đó.
-    """
-    try:
-        _verify_audio_conversation(conversation_id, profile)
-    except Exception:
-        await audio.close()
-        raise
-
-    audio_bytes = await _read_audio_upload(audio)
-    transcript = await _transcribe_for_profile(audio_bytes, profile, None)
-    return BaseResponse(
-        status="success",
-        message="Đã chuyển giọng nói thành văn bản.",
-        data=AudioTranscriptionResponse(transcript=transcript),
-    )
-
-
-@router.post(
     "/transcribe-practice",
     response_model=BaseResponse[AudioTranscriptionResponse],
 )
@@ -1398,7 +1370,9 @@ async def _send_message(
     *,
     quota_already_consumed: bool = False,
 ) -> BaseResponse[MessageResponse]:
-    language_code, conversation_history = _load_chat_context(data.conversation_id, profile)
+    language_code, conversation_history = await run_in_threadpool(
+        _load_chat_context, data.conversation_id, profile
+    )
 
     verdict = screen_user_message(data.user_message)
     if not verdict.allowed:
@@ -1445,7 +1419,9 @@ async def _send_message(
 
     ai_reply = limit_reply_for_short_prompt(user_message, filter_ai_reply(ai_reply))
     ai_feedback = filter_ai_feedback(ai_feedback)
-    _save_chat_turn(data.conversation_id, user_message, ai_reply, ai_feedback)
+    await run_in_threadpool(
+        _save_chat_turn, data.conversation_id, user_message, ai_reply, ai_feedback
+    )
 
     return BaseResponse(
         status="success",
@@ -1474,13 +1450,17 @@ async def send_message_stream(
     profile: Dict[str, Any] = Depends(get_current_profile),
 ) -> StreamingResponse:
     """Stream phản hồi AI theo thời gian thực (SSE) và lưu lịch sử khi hoàn tất."""
-    language_code, conversation_history = _load_chat_context(data.conversation_id, profile)
+    language_code, conversation_history = await run_in_threadpool(
+        _load_chat_context, data.conversation_id, profile
+    )
 
     verdict = screen_user_message(data.user_message)
     if not verdict.allowed:
         logger.info("AI chat stream input blocked by guardrails (%s).", verdict.code)
         blocked_text = verdict.text or data.user_message
-        _save_chat_turn(data.conversation_id, blocked_text, verdict.message, "")
+        await run_in_threadpool(
+            _save_chat_turn, data.conversation_id, blocked_text, verdict.message, ""
+        )
 
         async def blocked_stream():
             payload = {
@@ -1516,7 +1496,9 @@ async def send_message_stream(
                         user_message, filter_ai_reply(event["ai_response"])
                     )
                     ai_feedback = filter_ai_feedback(event["ai_feedback"])
-                    _save_chat_turn(data.conversation_id, user_message, ai_reply, ai_feedback)
+                    await run_in_threadpool(
+                        _save_chat_turn, data.conversation_id, user_message, ai_reply, ai_feedback
+                    )
                     payload = {
                         "type": "done",
                         "conversation_id": str(data.conversation_id),

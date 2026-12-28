@@ -149,7 +149,7 @@ async def upload_rag_document(
         logger.exception("Could not index an uploaded administrator document: %s", exc)
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            f"Không thể lập chỉ mục file vào Vector DB: {exc}",
+            "Không thể lập chỉ mục file vào Vector DB. Vui lòng thử lại.",
         ) from exc
 
     return RAGDocumentResponse(
