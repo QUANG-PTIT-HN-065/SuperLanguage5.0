@@ -48,7 +48,8 @@ function readAuthCookie(name: string): string | null {
 }
 
 function writeAuthCookie(name: string, value: string): void {
-  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${AUTH_COOKIE_MAX_AGE_S}; SameSite=Lax`;
+  const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${AUTH_COOKIE_MAX_AGE_S}; SameSite=Lax${secureFlag}`;
 }
 
 export function setAuthCookie(name: string, value: string): void {

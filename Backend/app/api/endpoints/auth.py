@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.config import settings
 from app.core.deps import get_bearer_token
-from app.core.login_rate_limit import check_login_rate_limit
+from app.core.login_rate_limit import check_login_rate_limit, check_otp_rate_limit
 from app.db.supabase import new_auth_client, supabase_admin
 from app.schemas.reponse import BaseResponse
 from app.schemas.auth import (
@@ -226,6 +226,7 @@ def register(data: RegisterRequest):
 # ---------------------------------------------------------------------
 @router.post("/login", response_model=BaseResponse[Dict[str, Any]])
 def login(data: LoginRequest, request: Request):
+    check_login_rate_limit(request, str(data.email))
     client = new_auth_client()
     try:
         response = client.auth.sign_in_with_password(
@@ -335,7 +336,8 @@ def logout(data: LogoutRequest | None = None, token: str = Depends(get_bearer_to
 # Đăng nhập bằng OTP (chỉ cho tài khoản đã tồn tại)
 # ---------------------------------------------------------------------
 @router.post("/send-otp", response_model=BaseResponse[Dict[str, bool]])
-def send_otp(data: EmailRequest):
+def send_otp(data: EmailRequest, request: Request):
+    check_otp_rate_limit(request, str(data.email), action="send_otp")
     client = new_auth_client()
     try:
         client.auth.sign_in_with_otp(
@@ -364,11 +366,12 @@ def send_otp(data: EmailRequest):
 
 
 @router.post("/recover", response_model=BaseResponse[Dict[str, bool]])
-def recover(data: EmailRequest):
+def recover(data: EmailRequest, request: Request):
     """Gửi email chứa mã OTP 8 số để khôi phục mật khẩu.
 
     Email không tồn tại cũng nhận phản hồi thành công giống hệt (chống dò email).
     """
+    check_otp_rate_limit(request, str(data.email), action="recover")
     email = str(data.email)
     user = _lookup_user_by_email(email)
     if not user or not user.get("id"):
@@ -398,7 +401,8 @@ def recover(data: EmailRequest):
 
 
 @router.post("/resend-signup-otp", response_model=BaseResponse[Dict[str, bool]])
-def resend_signup_otp(data: EmailRequest):
+def resend_signup_otp(data: EmailRequest, request: Request):
+    check_otp_rate_limit(request, str(data.email), action="resend_signup_otp")
     client = new_auth_client()
     try:
         client.auth.resend({"type": "signup", "email": str(data.email)})
@@ -418,7 +422,8 @@ def resend_signup_otp(data: EmailRequest):
 
 
 @router.post("/verify-otp", response_model=BaseResponse[Dict[str, Any]])
-def verify_signup_otp(body: OTPVerifyRequest):
+def verify_signup_otp(body: OTPVerifyRequest, request: Request):
+    check_otp_rate_limit(request, str(body.email), action="verify_signup_otp")
     auth_client = new_auth_client()
     try:
         # Xác thực mã OTP 8 chữ số người dùng nhập
@@ -449,9 +454,10 @@ def verify_signup_otp(body: OTPVerifyRequest):
 # Đặt lại mật khẩu bằng OTP đăng nhập (type "email")
 # ---------------------------------------------------------------------
 @router.post("/reset-password-otp", response_model=BaseResponse[None])
-def reset_password_otp(data: ResetPasswordOtpRequest):
+def reset_password_otp(data: ResetPasswordOtpRequest, request: Request):
     """Khôi phục mật khẩu: verify mã OTP 8 số do app sinh (gửi qua /recover)
     rồi đổi mật khẩu. Mã chỉ dùng một lần, hết hạn 10 phút, tối đa 5 lần đoán."""
+    check_otp_rate_limit(request, str(data.email), action="reset_password_otp")
     if not recovery_otp_service.verify(str(data.email), data.token):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "Mã OTP không hợp lệ hoặc đã hết hạn."

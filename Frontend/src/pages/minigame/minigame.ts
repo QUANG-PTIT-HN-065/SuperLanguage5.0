@@ -283,6 +283,7 @@ const activeRulesDatabase: Record<string, GrammarRule[]> = {
 // ==================== GAME STATE OBJECT ====================
 export const game = {
   lang: 'en' as 'en' | 'ja',
+  runToken: null as string | null,
   floor: 1,
   hearts: 5,
   maxHearts: 5,
@@ -408,6 +409,7 @@ export async function loadDatabaseGameState(lang?: 'en' | 'ja'): Promise<boolean
     if (!data || !Array.isArray(data.cards) || data.cards.length === 0) {
       throw new Error('Chưa có từ vựng phù hợp trong CSDL.');
     }
+    game.runToken = typeof data.run_token === 'string' ? data.run_token : null;
 
     // Nạp thẻ từ vựng thật từ Database
     const cards: VocabCard[] = data.cards.map((c: any) => ({
@@ -553,7 +555,7 @@ export async function saveGameProgress(): Promise<void> {
   const pendingXp = game.xp - game.xpAwarded;
   if (pendingXp <= 0) return;
   const token = getAuthToken();
-  if (!token) return;
+  if (!token || !game.runToken) return;
 
   const apiBase = getApiBaseUrl();
   const pendingWordIds = Array.from(game.practicedWordIds).filter(
@@ -570,6 +572,7 @@ export async function saveGameProgress(): Promise<void> {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
+        run_token: game.runToken,
         xp: pendingXp,
         word_ids: pendingWordIds,
       }),
