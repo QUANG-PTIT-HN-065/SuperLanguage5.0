@@ -30,13 +30,12 @@ OFF_TOPIC_REFUSAL = (
 _IN_SCOPE_MARKER = "[IN_SCOPE]"
 _OUT_OF_SCOPE_MARKER = "[OUT_OF_SCOPE]"
 _FEEDBACK_MARKER = "[Feedback in Vietnamese]"
-# Tên model Gemini thực sự có sẵn (tránh model "3.5/3.6" không tồn tại gây 503).
-_DEFAULT_GEMINI_CHAT_MODEL = "gemini-3.8-flash"
-# Thử model chính trước, rồi các bản lite/khi bị quá tải; tên phải thực sự có sẵn.
+# Các model Gemini đã kiểm chứng hoạt động trên key hiện tại (loại bỏ 2.5-flash-lite, 3-flash-preview bị 404).
+_DEFAULT_GEMINI_CHAT_MODEL = "gemini-3.5-flash-lite"
 _CHAT_FALLBACK_MODELS = (
     "gemini-3.1-flash-lite",
-    "gemini-3-flash-preview",
-    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-2.5-flash",
 )
 _CHAT_PLAN_SCHEMA = {
     "type": "object",
@@ -398,9 +397,10 @@ def _chat_models() -> list[str]:
 
 
 def _planner_models() -> list[str]:
-    """Planner chỉ cần phân loại JSON nhỏ -> ưu tiên bản lite nhanh trước."""
+    """Planner chỉ cần phân loại JSON nhỏ -> ưu tiên bản lite hoạt động ổn định nhất."""
     ordered = [
-        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
         (settings.GEMINI_CHAT_MODEL or "").strip(),
         _DEFAULT_GEMINI_CHAT_MODEL,
         *_CHAT_FALLBACK_MODELS,

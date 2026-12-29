@@ -11,11 +11,11 @@ from app.core.config import settings
 from app.schemas.writing import WritingEvaluation, WritingTopic
 
 logger = logging.getLogger(__name__)
-_DEFAULT_MODEL = "gemini-2.5-flash-lite"
+_DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 # Model nhẹ hay bị Google trả 503 "high demand" theo cơn; thử tiếp model kế
 # trong danh sách thay vì báo lỗi ngay.
-_FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-2.0-flash")
+_FALLBACK_MODELS = ("gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash")
 
 _LANGUAGE_NAMES = {"en": "English", "ja": "Japanese", "vi": "Vietnamese"}
 
